@@ -21,7 +21,7 @@ def init_Neel_MPS_Hsimple(L:int, h: np.ndarray, d=2, bc='finite'):
 
 
 # Give all the possible states :
-def init_MPS_Hsimple(L:int, d=2, bc='finite'):
+def init_all_states(L:int, d=2, bc='finite'):
 
     states = []
     for numbers in itertools.product([0, 1], repeat=L):
