@@ -106,7 +106,7 @@ class SimpleDMRGXEngine:
         W = self.H_mpo[i]  # wL wR i i*
         RP = np.tensordot(B, RP, axes=(2, 0))  # vL i [vR], [vR*] wR* vR
         RP = np.tensordot(RP, W, axes=([1, 2], [3, 1]))  # vL [i] [wR*] vR, wL [wR] i [i*]
-        RPl = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
+        RP = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
         self.RPs[j] = RP  # vL wL vL* (== vR* wR* vR on site i-1)
 
     def update_LP(self, i, A):
