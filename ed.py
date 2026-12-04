@@ -7,7 +7,7 @@ _SPIN_OPS = {
     "z": 0.5 * np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128),
 }
 
-def build_heisenberg_obc(L: int, J: float, W: float | None = None, seed: int | None = None, h: np.ndarray | None = None):
+def build_heisenberg_obc(L: int, J: float, W: float | None = None, seed: int | None = None, h: np.ndarray | None = None, squared: np.bool | None=None):
     if h is not None and h is not None:
         warnings.warn("h and W are both defined, ignoring W")
     if h is None:
@@ -39,7 +39,12 @@ def build_heisenberg_obc(L: int, J: float, W: float | None = None, seed: int | N
     for i in range(L):
         H += h[i] * Sz[i]
 
-    return H, h
+    if squared: #we return H**2 and not H
+        H_ = H @ H
+    else :
+        H_ = H
+
+    return H_, h
 
 def expect_spin_sites(psi: np.ndarray, axis: str = "z") -> np.ndarray:
     axis = axis.lower()

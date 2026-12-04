@@ -1,5 +1,7 @@
-import numpy as np
 import warnings
+
+import numpy as np
+
 
 class SimpleMPS:
     """Simple class for a matrix product state.

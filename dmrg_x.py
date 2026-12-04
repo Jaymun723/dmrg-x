@@ -1,7 +1,6 @@
 import numpy as np
-import scipy.sparse
 
-from simple_dmrg import split_truncate_theta
+from simple_dmrg import SimpleHeff2, split_truncate_theta
 
 
 class SimpleDMRGXEngine:
@@ -88,9 +87,7 @@ class SimpleDMRGXEngine:
     def diag(self, Heff, guess):
         """Diagonalize the effective hamiltonian with an initial guess."""
         guess = np.reshape(guess, [Heff.shape[1]])
-        # print(Heff.to_dense())
-        E, V = np.linalg.eigh(Heff)
-        # E, V = scipy.sparse.linalg.eigsh(Heff)
+        E, V = np.linalg.eigh(Heff @ np.eye(Heff.shape[1]))
         overlap = np.abs(np.conj(guess) @ V) #we select the eigenstate with the best overlap
         k_star = np.argmax(overlap)
         return E[k_star], np.reshape(V[:, k_star], Heff.theta_shape)
@@ -106,7 +103,7 @@ class SimpleDMRGXEngine:
         W = self.H_mpo[i]  # wL wR i i*
         RP = np.tensordot(B, RP, axes=(2, 0))  # vL i [vR], [vR*] wR* vR
         RP = np.tensordot(RP, W, axes=([1, 2], [3, 1]))  # vL [i] [wR*] vR, wL [wR] i [i*]
-        RPl = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
+        RP = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
         self.RPs[j] = RP  # vL wL vL* (== vR* wR* vR on site i-1)
 
     def update_LP(self, i, A):
@@ -123,57 +120,3 @@ class SimpleDMRGXEngine:
         LP = np.tensordot(Ac, LP, axes=([0, 1], [2, 1]))  # [vL*] [i*] vR*, wR [i] [vL] vR
         self.LPs[j] = LP  # vR* wR vR (== vL wL* vL* on site i+1)
 
-
-class SimpleHeff2(scipy.sparse.linalg.LinearOperator):
-    """Class for the effective Hamiltonian on two sites.
-
-    To be diagonalized in `SimpleDMRGEnginge.diag` during the bond update. Looks like this::
-
-        .--vL*           vR*--.
-        |       i*    j*      |
-        |       |     |       |
-       (LP)----(W1)--(W2)----(RP)
-        |       |     |       |
-        |       i     j       |
-        .--vL             vR--.
-    """
-    def __init__(self, LP, RP, W1, W2):
-        self.LP = LP  # vL wL* vL*
-        self.RP = RP  # vR* wR* vR
-        self.W1 = W1  # wL wC i i*
-        self.W2 = W2  # wC wR j j*
-        chi1, chi2 = LP.shape[0], RP.shape[2]
-        d1, d2 = W1.shape[2], W2.shape[2]
-        self.theta_shape = (chi1, d1, d2, chi2)  # vL i j vR
-        self.shape = (chi1 * d1 * d2 * chi2, chi1 * d1 * d2 * chi2)
-        self.dtype = W1.dtype
-        super().__init__(dtype=self.dtype, shape=self.shape)  # needed for scipy >= 1.15
-
-    def _matvec(self, theta):
-        """Calculate the matrix-vecotr product |theta'> = H_eff |theta>.
-
-        This function is used by :func:`scipy.sparse.linalg.eigsh` to diagonalize
-        the effective Hamiltonian with a Lanczos method, withouth generating the full matrix.
-        """
-        x = np.reshape(theta, self.theta_shape)  # vL i j vR
-        x = np.tensordot(self.LP, x, axes=(2, 0))  # vL wL* [vL*], [vL] i j vR
-        x = np.tensordot(x, self.W1, axes=([1, 2], [0, 3]))  # vL [wL*] [i] j vR, [wL] wC i [i*]
-        x = np.tensordot(x, self.W2, axes=([3, 1], [0, 3]))  # vL [j] vR [wC] i, [wC] wR j [j*]
-        x = np.tensordot(x, self.RP, axes=([1, 3], [0, 1]))  # vL [vR] i [wR] j, [vR*] [wR*] vR
-        x = np.reshape(x, self.shape[0])
-        return x
-
-    def _adjoint(self):
-        """Define self as hermitian."""
-        return self
-
-    def trace(self):
-        """The trace of the operator.
-
-        Only needed in e_tdvp.py in expm_multiply for scipy version > 1.9.0 to avoid warnings,
-        but cheap to calculate anyways.
-        """
-        return np.inner(np.trace(self.LP, axis1=0, axis2=2),                  # [vL] wL* [vL*]
-                        np.dot(np.trace(self.W1, axis1=2, axis2=3),           # wL wC [i] [i*]
-                               np.dot(np.trace(self.W2, axis1=2, axis2=3),    # wC wR [j] [j*]
-                                      np.trace(self.RP, axis1=0, axis2=2))))  # [vR*] wR* [vR]
