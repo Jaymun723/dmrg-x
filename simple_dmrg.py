@@ -109,6 +109,16 @@ class SimpleDMRGEngine:
             E0 = self.update_bond(i)
         return E0
 
+    def run(self, max_sweeps: int = 20):
+        E0 = self.sweep()[0]
+        for _ in range(max_sweeps):
+            E0 = self.sweep()[0]
+        # i = 0
+        # while np.abs(self.sweep()[0] - E0) > self.eps and i < max_sweeps:
+        #     i += 1
+        return E0
+
+
     def update_bond(self, i):
         j = (i + 1) % self.psi.L
         # get effective Hamiltonian

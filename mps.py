@@ -324,3 +324,12 @@ class RandomFieldHeisenbergChain:
             w[3, 4] = self.J * self.Sz
             w_list.append(w)
         self.H_mpo = w_list
+
+    def square(self):
+        w_square_list = []
+        for i, W in enumerate(self.H_mpo):
+            # W_tilde = np.einsum("ijkl")
+            W_tilde = np.einsum('ijkm,uvmx->iujvkx', W, W)
+            W_tilde = np.reshape(W_tilde, (25, 25, self.d, self.d))
+            w_square_list.append(W_tilde)
+        self.H_mpo = w_square_list

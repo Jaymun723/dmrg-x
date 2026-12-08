@@ -1,5 +1,7 @@
 import numpy as np
 
+from init_state import init_all_states
+from mps import RandomFieldHeisenbergChain
 from simple_dmrg import SimpleHeff2, split_truncate_theta
 
 
@@ -36,6 +38,7 @@ class SimpleDMRGXEngine:
         and similar ``RPs[i]`` for all parts right of site `i`.
         Each ``LPs[i]`` has legs ``vL wL* vL*``, ``RPs[i]`` has legs ``vR* wR* vR``
     """
+
     def __init__(self, psi, model, chi_max, eps):
         assert psi.L == model.L and psi.bc == model.bc  # ensure compatibility
         self.H_mpo = model.H_mpo
@@ -66,6 +69,18 @@ class SimpleDMRGXEngine:
             E0 = self.update_bond(i)
         return E0
 
+    def run(
+        self, max_sweeps: int = 100, tol: float = 1e-12, return_history: bool = False
+    ):
+        energies = [self.sweep()]
+        for i in range(max_sweeps):
+            energies.append(self.sweep())
+            if np.abs(energies[-1] - energies[-2]) < tol:
+                break
+        if return_history:
+            return energies
+        return energies[-1]
+
     def update_bond(self, i):
         j = (i + 1) % self.psi.L
         # get effective Hamiltonian
@@ -76,8 +91,12 @@ class SimpleDMRGXEngine:
         # split and truncate
         Ai, Sj, Bj = split_truncate_theta(theta, self.chi_max, self.eps)
         # put back into MPS
-        Gi = np.tensordot(np.diag(self.psi.Ss[i]**(-1)), Ai, axes=(1, 0))  # vL [vL*], [vL] i vC
-        self.psi.Bs[i] = np.tensordot(Gi, np.diag(Sj), axes=(2, 0))  # vL i [vC], [vC*] vC
+        Gi = np.tensordot(
+            np.diag(self.psi.Ss[i] ** (-1)), Ai, axes=(1, 0)
+        )  # vL [vL*], [vL] i vC
+        self.psi.Bs[i] = np.tensordot(
+            Gi, np.diag(Sj), axes=(2, 0)
+        )  # vL i [vC], [vC*] vC
         self.psi.Ss[j] = Sj  # vC
         self.psi.Bs[j] = Bj  # vC j vR
         self.update_LP(i, Ai)
@@ -88,7 +107,9 @@ class SimpleDMRGXEngine:
         """Diagonalize the effective hamiltonian with an initial guess."""
         guess = np.reshape(guess, [Heff.shape[1]])
         E, V = np.linalg.eigh(Heff @ np.eye(Heff.shape[1]))
-        overlap = np.abs(np.conj(guess) @ V) #we select the eigenstate with the best overlap
+        overlap = np.abs(
+            np.conj(guess) @ V
+        )  # we select the eigenstate with the best overlap
         k_star = np.argmax(overlap)
         return E[k_star], np.reshape(V[:, k_star], Heff.theta_shape)
 
@@ -102,8 +123,12 @@ class SimpleDMRGXEngine:
         Bc = B.conj()  # vL* i* vR*
         W = self.H_mpo[i]  # wL wR i i*
         RP = np.tensordot(B, RP, axes=(2, 0))  # vL i [vR], [vR*] wR* vR
-        RP = np.tensordot(RP, W, axes=([1, 2], [3, 1]))  # vL [i] [wR*] vR, wL [wR] i [i*]
-        RP = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
+        RP = np.tensordot(
+            RP, W, axes=([1, 2], [3, 1])
+        )  # vL [i] [wR*] vR, wL [wR] i [i*]
+        RP = np.tensordot(
+            RP, Bc, axes=([1, 3], [2, 1])
+        )  # vL [vR] wL [i], vL* [i*] [vR*]
         self.RPs[j] = RP  # vL wL vL* (== vR* wR* vR on site i-1)
 
     def update_LP(self, i, A):
@@ -116,7 +141,30 @@ class SimpleDMRGXEngine:
         Ac = A.conj()  # vL* i* vR*
         W = self.H_mpo[i]  # wL wR i i*
         LP = np.tensordot(LP, A, axes=(2, 0))  # vL wL* [vL*], [vL] i vR
-        LP = np.tensordot(W, LP, axes=([0, 3], [1, 2]))  # [wL] wR i [i*], vL [wL*] [i] vR
-        LP = np.tensordot(Ac, LP, axes=([0, 1], [2, 1]))  # [vL*] [i*] vR*, wR [i] [vL] vR
+        LP = np.tensordot(
+            W, LP, axes=([0, 3], [1, 2])
+        )  # [wL] wR i [i*], vL [wL*] [i] vR
+        LP = np.tensordot(
+            Ac, LP, axes=([0, 1], [2, 1])
+        )  # [vL*] [i*] vR*, wR [i] [vL] vR
         self.LPs[j] = LP  # vR* wR vR (== vL wL* vL* on site i+1)
 
+
+def dmrg_x_full_diag(
+    model: RandomFieldHeisenbergChain,
+    chi_max: int = 100,
+    eps: float = 1e-12,
+    tol: float = 1e-12,
+    max_sweeps: int = 100,
+):
+    """Give all the energies from DMRG-X method in a list E"""
+
+    states = init_all_states(model.L)
+    E = np.zeros(len(states))
+
+    for i, psi in enumerate(states):
+        engine = SimpleDMRGXEngine(psi, model, chi_max=chi_max, eps=eps)
+
+        E[i] = engine.run(max_sweeps=max_sweeps, tol=tol)
+
+    return np.sort(E)
