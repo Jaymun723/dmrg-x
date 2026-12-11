@@ -57,6 +57,50 @@ class SimpleMPS:
             [B.copy() for B in self.Bs], [S.copy() for S in self.Ss], self.bc
         )
 
+    def inner_product(self, vector):
+        """Compute ``<self|vector>`` for a finite MPS and a dense state vector.
+
+        The vector uses the same site ordering as the MPS, with site 0 as its
+        first physical index.
+        """
+        if self.bc != "finite":
+            raise ValueError(
+                "A dense state vector can only be compared to a finite MPS."
+            )
+
+        vector = np.asarray(vector)
+        if vector.ndim != 1:
+            raise ValueError("vector must be a one-dimensional state vector.")
+
+        physical_dims = [B.shape[1] for B in self.Bs]
+        expected_size = int(np.prod(physical_dims))
+        if vector.size != expected_size:
+            raise ValueError(
+                f"vector must have {expected_size} elements "
+                f"for an MPS with physical dimensions {physical_dims}."
+            )
+
+        tensors = [self.get_theta1(0)] + self.Bs[1:]
+        environment = np.tensordot(
+            tensors[0].conj(), vector.reshape(physical_dims), axes=(1, 0)
+        )[0]
+        for tensor in tensors[1:]:
+            environment = np.tensordot(
+                tensor.conj(), environment, axes=([0, 1], [0, 1])
+            )
+        return environment[0]
+
+    def fidelity(self, vector):
+        """Compute normalized squared overlap with a dense state vector."""
+        vector = np.asarray(vector)
+        overlap = self.inner_product(vector)
+        tensors = [self.get_theta1(0)] + self.Bs[1:]
+        mps_norm = mps_inner(tensors, tensors)
+        vector_norm = np.vdot(vector, vector)
+        if mps_norm == 0 or vector_norm == 0:
+            raise ValueError("Fidelity is undefined for a zero-norm state.")
+        return np.real_if_close(np.abs(overlap) ** 2 / (mps_norm * vector_norm))
+
     def get_theta1(self, i):
         """Calculate effective single-site wave function on sites i in mixed canonical form.
 
