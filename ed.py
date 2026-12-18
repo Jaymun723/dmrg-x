@@ -13,7 +13,7 @@ def build_heisenberg_obc(
     J: float,
     W: float | None = None,
     seed: int | None = None,
-    h: np.ndarray | None = None,
+    h: np.ndarray | None = None, #random excitation field
     squared: np.bool | None = None,
 ):
     if W is not None and h is not None:
