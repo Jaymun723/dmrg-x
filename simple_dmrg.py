@@ -4,7 +4,7 @@ from scipy.linalg import svd
 from scipy.sparse.linalg import eigsh
 
 
-def split_truncate_theta(theta, chi_max, eps):
+def split_truncate_theta(theta, chi_max, eps, return_discarded_weight=False):
     """Split and truncate a two-site wave function in mixed canonical form.
 
     Split a two-site wave function as follows::
@@ -22,6 +22,8 @@ def split_truncate_theta(theta, chi_max, eps):
         Maximum number of singular values to keep
     eps : float
         Discard any singular values smaller than that.
+    return_discarded_weight : bool
+        If ``True``, also return the sum of squared discarded singular values.
 
     Returns
     -------
@@ -31,6 +33,9 @@ def split_truncate_theta(theta, chi_max, eps):
         Singular/Schmidt values.
     B : np.Array[ndim=3]
         Right-canonical matrix on site j, with legs ``vC, j, vR``
+    discarded_weight : float, optional
+        Sum of squared discarded singular values. Returned only when
+        ``return_discarded_weight`` is ``True``.
     """
     chivL, dL, dR, chivR = theta.shape
     theta = np.reshape(theta, [chivL * dL, dR * chivR])
@@ -39,13 +44,19 @@ def split_truncate_theta(theta, chi_max, eps):
     chivC = min(chi_max, np.sum(Y > eps))
     assert chivC >= 1
     piv = np.argsort(Y)[::-1][:chivC]  # keep the largest `chivC` singular values
+    discarded = np.ones(Y.shape, dtype=bool)
+    discarded[piv] = False
+    discarded_weight = np.sum(Y[discarded] ** 2)
     X, Y, Z = X[:, piv], Y[piv], Z[piv, :]
     # renormalize
     S = Y / np.linalg.norm(Y)  # == Y/sqrt(sum(Y**2))
     # split legs of X and Z
     A = np.reshape(X, [chivL, dL, chivC])
     B = np.reshape(Z, [chivC, dR, chivR])
+    if return_discarded_weight:
+        return A, S, B, discarded_weight
     return A, S, B
+
 
 class SimpleDMRGEngine:
     """DMRG algorithm, implemented as class holding the necessary data.
@@ -79,6 +90,7 @@ class SimpleDMRGEngine:
         and similar ``RPs[i]`` for all parts right of site `i`.
         Each ``LPs[i]`` has legs ``vL wL* vL*``, ``RPs[i]`` has legs ``vR* wR* vR``
     """
+
     def __init__(self, psi, model, chi_max, eps):
         assert psi.L == model.L and psi.bc == model.bc  # ensure compatibility
         self.H_mpo = model.H_mpo
@@ -118,7 +130,6 @@ class SimpleDMRGEngine:
         #     i += 1
         return E0
 
-
     def update_bond(self, i):
         j = (i + 1) % self.psi.L
         # get effective Hamiltonian
@@ -129,8 +140,12 @@ class SimpleDMRGEngine:
         # split and truncate
         Ai, Sj, Bj = split_truncate_theta(theta, self.chi_max, self.eps)
         # put back into MPS
-        Gi = np.tensordot(np.diag(self.psi.Ss[i]**(-1)), Ai, axes=(1, 0))  # vL [vL*], [vL] i vC
-        self.psi.Bs[i] = np.tensordot(Gi, np.diag(Sj), axes=(2, 0))  # vL i [vC], [vC*] vC
+        Gi = np.tensordot(
+            np.diag(self.psi.Ss[i] ** (-1)), Ai, axes=(1, 0)
+        )  # vL [vL*], [vL] i vC
+        self.psi.Bs[i] = np.tensordot(
+            Gi, np.diag(Sj), axes=(2, 0)
+        )  # vL i [vC], [vC*] vC
         self.psi.Ss[j] = Sj  # vC
         self.psi.Bs[j] = Bj  # vC j vR
         self.update_LP(i, Ai)
@@ -140,7 +155,7 @@ class SimpleDMRGEngine:
     def diag(self, Heff, guess):
         """Diagonalize the effective hamiltonian with an initial guess."""
         guess = np.reshape(guess, [Heff.shape[1]])
-        E, V = eigsh(Heff, k=1, which='SA', return_eigenvectors=True, v0=guess)
+        E, V = eigsh(Heff, k=1, which="SA", return_eigenvectors=True, v0=guess)
         return E, np.reshape(V[:, 0], Heff.theta_shape)
         #  # alternatively, use custom lanczos implementation
         #  from .lanczos import lanczos_ground_state
@@ -156,8 +171,12 @@ class SimpleDMRGEngine:
         Bc = B.conj()  # vL* i* vR*
         W = self.H_mpo[i]  # wL wR i i*
         RP = np.tensordot(B, RP, axes=(2, 0))  # vL i [vR], [vR*] wR* vR
-        RP = np.tensordot(RP, W, axes=([1, 2], [3, 1]))  # vL [i] [wR*] vR, wL [wR] i [i*]
-        RP = np.tensordot(RP, Bc, axes=([1, 3], [2, 1]))  # vL [vR] wL [i], vL* [i*] [vR*]
+        RP = np.tensordot(
+            RP, W, axes=([1, 2], [3, 1])
+        )  # vL [i] [wR*] vR, wL [wR] i [i*]
+        RP = np.tensordot(
+            RP, Bc, axes=([1, 3], [2, 1])
+        )  # vL [vR] wL [i], vL* [i*] [vR*]
         self.RPs[j] = RP  # vL wL vL* (== vR* wR* vR on site i-1)
 
     def update_LP(self, i, A):
@@ -170,8 +189,12 @@ class SimpleDMRGEngine:
         Ac = A.conj()  # vL* i* vR*
         W = self.H_mpo[i]  # wL wR i i*
         LP = np.tensordot(LP, A, axes=(2, 0))  # vL wL* [vL*], [vL] i vR
-        LP = np.tensordot(W, LP, axes=([0, 3], [1, 2]))  # [wL] wR i [i*], vL [wL*] [i] vR
-        LP = np.tensordot(Ac, LP, axes=([0, 1], [2, 1]))  # [vL*] [i*] vR*, wR [i] [vL] vR
+        LP = np.tensordot(
+            W, LP, axes=([0, 3], [1, 2])
+        )  # [wL] wR i [i*], vL [wL*] [i] vR
+        LP = np.tensordot(
+            Ac, LP, axes=([0, 1], [2, 1])
+        )  # [vL*] [i*] vR*, wR [i] [vL] vR
         self.LPs[j] = LP  # vR* wR vR (== vL wL* vL* on site i+1)
 
 
@@ -188,6 +211,7 @@ class SimpleHeff2(scipy.sparse.linalg.LinearOperator):
         |       i     j       |
         .--vL             vR--.
     """
+
     def __init__(self, LP, RP, W1, W2):
         self.LP = LP  # vL wL* vL*
         self.RP = RP  # vR* wR* vR
@@ -208,9 +232,15 @@ class SimpleHeff2(scipy.sparse.linalg.LinearOperator):
         """
         x = np.reshape(theta, self.theta_shape)  # vL i j vR
         x = np.tensordot(self.LP, x, axes=(2, 0))  # vL wL* [vL*], [vL] i j vR
-        x = np.tensordot(x, self.W1, axes=([1, 2], [0, 3]))  # vL [wL*] [i] j vR, [wL] wC i [i*]
-        x = np.tensordot(x, self.W2, axes=([3, 1], [0, 3]))  # vL [j] vR [wC] i, [wC] wR j [j*]
-        x = np.tensordot(x, self.RP, axes=([1, 3], [0, 1]))  # vL [vR] i [wR] j, [vR*] [wR*] vR
+        x = np.tensordot(
+            x, self.W1, axes=([1, 2], [0, 3])
+        )  # vL [wL*] [i] j vR, [wL] wC i [i*]
+        x = np.tensordot(
+            x, self.W2, axes=([3, 1], [0, 3])
+        )  # vL [j] vR [wC] i, [wC] wR j [j*]
+        x = np.tensordot(
+            x, self.RP, axes=([1, 3], [0, 1])
+        )  # vL [vR] i [wR] j, [vR*] [wR*] vR
         x = np.reshape(x, self.shape[0])
         return x
 
@@ -224,7 +254,13 @@ class SimpleHeff2(scipy.sparse.linalg.LinearOperator):
         Only needed in e_tdvp.py in expm_multiply for scipy version > 1.9.0 to avoid warnings,
         but cheap to calculate anyways.
         """
-        return np.inner(np.trace(self.LP, axis1=0, axis2=2),                  # [vL] wL* [vL*]
-                        np.dot(np.trace(self.W1, axis1=2, axis2=3),           # wL wC [i] [i*]
-                               np.dot(np.trace(self.W2, axis1=2, axis2=3),    # wC wR [j] [j*]
-                                      np.trace(self.RP, axis1=0, axis2=2))))  # [vR*] wR* [vR]
+        return np.inner(
+            np.trace(self.LP, axis1=0, axis2=2),  # [vL] wL* [vL*]
+            np.dot(
+                np.trace(self.W1, axis1=2, axis2=3),  # wL wC [i] [i*]
+                np.dot(
+                    np.trace(self.W2, axis1=2, axis2=3),  # wC wR [j] [j*]
+                    np.trace(self.RP, axis1=0, axis2=2),
+                ),
+            ),
+        )  # [vR*] wR* [vR]
