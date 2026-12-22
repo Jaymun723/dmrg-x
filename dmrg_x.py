@@ -60,6 +60,8 @@ class SimpleDMRGXEngine:
         for i in range(psi.L - 1, 1, -1):
             self.update_RP(i, psi.Bs[i])
 
+        self.discarded_weights = []
+
     def sweep(self):
         # sweep from left to right
         for i in range(self.psi.nbonds - 1):
@@ -89,7 +91,10 @@ class SimpleDMRGXEngine:
         theta_guess = self.psi.get_theta2(i)
         E0, theta = self.diag(Heff, theta_guess)
         # split and truncate
-        Ai, Sj, Bj = split_truncate_theta(theta, self.chi_max, self.eps)
+        Ai, Sj, Bj, discarded_weight = split_truncate_theta(
+            theta, self.chi_max, self.eps, return_discarded_weight=True
+        )
+        self.discarded_weights.append(discarded_weight)
         # put back into MPS
         Gi = np.tensordot(
             np.diag(self.psi.Ss[i] ** (-1)), Ai, axes=(1, 0)
