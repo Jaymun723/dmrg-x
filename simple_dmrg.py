@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import scipy.sparse
 from scipy.linalg import svd
@@ -119,16 +121,37 @@ class SimpleDMRGEngine:
         # sweep from right to left
         for i in range(self.psi.nbonds - 1, 0, -1):
             E0 = self.update_bond(i)
-        return E0
+        return E0[0]
 
-    def run(self, max_sweeps: int = 20):
-        E0 = self.sweep()[0]
+    def run(
+        self, max_sweeps: int = 100, tol: float = 1e-12, return_history: bool = False
+    ):
+        """Sweep until the energy change is below ``tol`` or ``max_sweeps`` is reached.
+
+        For finite systems, convergence is monitored using the full MPO
+        expectation value rather than the final local two-site eigenvalue.
+        """
+        energy = self.sweep()
+        if self.psi.bc == "finite":
+            energy = self.psi.mpo_expectation_value(self.H_mpo)
+        energies = [energy]
+
         for _ in range(max_sweeps):
-            E0 = self.sweep()[0]
-        # i = 0
-        # while np.abs(self.sweep()[0] - E0) > self.eps and i < max_sweeps:
-        #     i += 1
-        return E0
+            energy = self.sweep()
+            if self.psi.bc == "finite":
+                energy = self.psi.mpo_expectation_value(self.H_mpo)
+            energies.append(energy)
+            if np.abs(energies[-1] - energies[-2]) < tol:
+                break
+        else:
+            warnings.warn(
+                f"DMRG did not converge within {max_sweeps} additional sweeps.",
+                RuntimeWarning,
+            )
+
+        if return_history:
+            return energies
+        return energies[-1]
 
     def update_bond(self, i):
         j = (i + 1) % self.psi.L
