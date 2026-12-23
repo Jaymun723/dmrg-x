@@ -1,11 +1,34 @@
 import numpy as np
 import warnings
+from itertools import combinations
 
 _SPIN_OPS = {
     "x": 0.5 * np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128),
     "y": 0.5 * np.array([[0.0, -1j], [1j, 0.0]], dtype=np.complex128),
     "z": 0.5 * np.array([[1.0, 0.0], [0.0, -1.0]], dtype=np.complex128),
 }
+
+
+def spin_sector_basis(L: int, sz_tot: float) -> np.ndarray:
+    """Return full-basis indices with the requested total spin projection."""
+    if L < 1:
+        raise ValueError("L must be positive")
+    if not np.isfinite(sz_tot):
+        raise ValueError(f"sz_tot={sz_tot} is not a valid sector for L={L}")
+
+    n_down = L / 2 - sz_tot
+    rounded_n_down = round(n_down)
+    if (
+        not np.isclose(n_down, rounded_n_down, rtol=0, atol=1e-12)
+        or not 0 <= rounded_n_down <= L
+    ):
+        raise ValueError(f"sz_tot={sz_tot} is not a valid sector for L={L}")
+
+    basis = (
+        sum(1 << (L - 1 - site) for site in down_sites)
+        for down_sites in combinations(range(L), rounded_n_down)
+    )
+    return np.array(sorted(basis), dtype=np.intp)
 
 
 def build_heisenberg_obc(
@@ -15,7 +38,14 @@ def build_heisenberg_obc(
     seed: int | None = None,
     h: np.ndarray | None = None,
     squared: np.bool | None = None,
+    sz_tot: float | None = None,
 ):
+    """Build the open-boundary Heisenberg Hamiltonian.
+
+    If ``sz_tot`` is set, return only that total-spin-projection sector. The
+    sector basis is ordered by full-Hilbert-space index; use
+    :func:`spin_sector_basis` to map sector eigenvectors back to the full basis.
+    """
     if W is not None and h is not None:
         warnings.warn("h and W are both defined, ignoring W")
     if h is None:
@@ -26,26 +56,43 @@ def build_heisenberg_obc(
     elif len(h.shape) != 1 or h.shape[0] != L:
         raise ValueError("h shape should be (L,)")
 
-    id2 = np.eye(2, dtype=np.complex128)
+    if sz_tot is None:
+        id2 = np.eye(2, dtype=np.complex128)
 
-    def site_op(op, site):
-        res = np.array([[1.0 + 0j]], dtype=np.complex128)
-        for k in range(L):
-            res = np.kron(res, op if k == site else id2)
-        return res
+        def site_op(op, site):
+            res = np.array([[1.0 + 0j]], dtype=np.complex128)
+            for k in range(L):
+                res = np.kron(res, op if k == site else id2)
+            return res
 
-    Sx = [site_op(_SPIN_OPS["x"], i) for i in range(L)]
-    Sy = [site_op(_SPIN_OPS["y"], i) for i in range(L)]
-    Sz = [site_op(_SPIN_OPS["z"], i) for i in range(L)]
+        Sx = [site_op(_SPIN_OPS["x"], i) for i in range(L)]
+        Sy = [site_op(_SPIN_OPS["y"], i) for i in range(L)]
+        Sz = [site_op(_SPIN_OPS["z"], i) for i in range(L)]
 
-    dim = 2**L
-    H = np.zeros((dim, dim), dtype=np.complex128)
+        H = np.zeros((2**L, 2**L), dtype=np.complex128)
+        for i in range(L - 1):
+            H += J * (
+                Sx[i] @ Sx[i + 1] + Sy[i] @ Sy[i + 1] + Sz[i] @ Sz[i + 1]
+            )
 
-    for i in range(L - 1):
-        H += J * (Sx[i] @ Sx[i + 1] + Sy[i] @ Sy[i + 1] + Sz[i] @ Sz[i + 1])
+        for i in range(L):
+            H += h[i] * Sz[i]
+    else:
+        basis = spin_sector_basis(L, sz_tot)
+        basis_indices = {int(state): i for i, state in enumerate(basis)}
+        site_bits = [1 << (L - 1 - i) for i in range(L)]
+        H = np.zeros((len(basis), len(basis)), dtype=np.complex128)
 
-    for i in range(L):
-        H += h[i] * Sz[i]
+        for row, state in enumerate(basis):
+            spins = np.array(
+                [0.5 if not state & bit else -0.5 for bit in site_bits]
+            )
+            H[row, row] = np.dot(h, spins) + J * np.dot(spins[:-1], spins[1:])
+
+            for i in range(L - 1):
+                if bool(state & site_bits[i]) != bool(state & site_bits[i + 1]):
+                    flipped_state = int(state ^ site_bits[i] ^ site_bits[i + 1])
+                    H[row, basis_indices[flipped_state]] += 0.5 * J
 
     if squared:  # we return H**2 and not H
         H_ = H @ H
