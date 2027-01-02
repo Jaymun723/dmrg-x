@@ -36,7 +36,7 @@ def build_heisenberg_obc(
     J: float,
     W: float | None = None,
     seed: int | None = None,
-    h: np.ndarray | None = None, #random excitation field
+    h: np.ndarray | None = None,  # random excitation field
     squared: np.bool | None = None,
     sz_tot: float | None = None,
 ):
@@ -71,9 +71,7 @@ def build_heisenberg_obc(
 
         H = np.zeros((2**L, 2**L), dtype=np.complex128)
         for i in range(L - 1):
-            H += J * (
-                Sx[i] @ Sx[i + 1] + Sy[i] @ Sy[i + 1] + Sz[i] @ Sz[i + 1]
-            )
+            H += J * (Sx[i] @ Sx[i + 1] + Sy[i] @ Sy[i + 1] + Sz[i] @ Sz[i + 1])
 
         for i in range(L):
             H += h[i] * Sz[i]
@@ -84,9 +82,7 @@ def build_heisenberg_obc(
         H = np.zeros((len(basis), len(basis)), dtype=np.complex128)
 
         for row, state in enumerate(basis):
-            spins = np.array(
-                [0.5 if not state & bit else -0.5 for bit in site_bits]
-            )
+            spins = np.array([0.5 if not state & bit else -0.5 for bit in site_bits])
             H[row, row] = np.dot(h, spins) + J * np.dot(spins[:-1], spins[1:])
 
             for i in range(L - 1):
@@ -123,3 +119,22 @@ def expect_spin_sites(psi: np.ndarray, axis: str = "z") -> np.ndarray:
         vals[i] = np.vdot(psi_i, op @ psi_i).real / norm
 
     return vals
+
+
+def half_chain_entropy_full_basis(state: np.ndarray, L: int) -> float:
+    """Von Neumann half-chain entanglement entropy (natural log) for a full 2^L vector."""
+    psi = np.asarray(state, dtype=complex).reshape(2 ** (L // 2), 2 ** (L - L // 2))
+    s = np.linalg.svd(psi, compute_uv=False)
+    s = s[s > 0]
+    p = s**2
+    p = p / np.sum(p)
+    return float(-np.sum(p * np.log(p)))
+
+
+def half_chain_entropy_sector_state(
+    state: np.ndarray, basis: np.ndarray, L: int
+) -> float:
+    """Compute half-chain entropy after expanding a sector state to the full basis."""
+    full_state = np.zeros(2**L, dtype=complex)
+    full_state[basis] = state
+    return half_chain_entropy_full_basis(full_state, L)
